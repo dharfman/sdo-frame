@@ -44,11 +44,16 @@ Working single-file prototype on macOS. Core playback, download, caching, and
 frame editing implemented. Surface pre-loader and cross-platform font fallback 
 complete. Pi performance groundwork in progress.
 
-## Known issues
-- Frame count varies between wavelengths (0171 ~124 frames, others fewer) — NASA archive has different cadences per wavelength. Not yet investigated.
+## Data facts
+- AIA wavelengths (0171, 0193, 0211, 0304): ~10min cadence, ~130 frames/day
+- HMIc: 15min cadence, ~87-96 frames/day
+- All wavelengths cover same time window (midnight → ~21:30-21:50 UTC)
+- Timestamps reflect actual observation time, not synchronized clock
+- MAX_CACHE = 130 is calibrated for AIA and correct
+- sdo_frame.py:217 comment says "12 min cadence" — accurate for AIA but not HMI, update if that comment is ever revised
+- Per-wavelength MAX_CACHE is a future option if needed
 
 ## Active TODOs
-- [ ] Investigate wavelength frame count discrepancy and cadence differences
 - [ ] Design self-hosted curated dataset architecture
 - [ ] Manifest-based annual dataset update system
 - [ ] Dataset cleaning/curation tooling for pre-loaded device shipments
@@ -60,6 +65,7 @@ complete. Pi performance groundwork in progress.
 - [ ] Surface cache is keyed by Path and sized to the current screen resolution.  A future "pre-scale on download" optimisation could remove the screen-size dependency and let a single set of Surfaces survive window resizes without invalidation.
 
 ## Completed
+- [x] Investigate wavelength frame count discrepancy and cadence differences — Not a bug — AIA instruments (0171, 0193, 0211, 0304) publish at ~10min cadence (~130 frames/day, capped by MAX_CACHE). HMI Continuum (HMIc) is a separate instrument at 15min cadence (~87-96 frames/day). Frame counts are expected to differ. MAX_CACHE=130 is correct for AIA; HMIc will naturally produce fewer frames.
 - [x] Cross-platform font fallback chain — no longer depends on macOS "Menlo" font
 - [x] Surface pre-load at wavelength load time (PI-PERF).  Implemented as async background thread (`_preload_surfaces` / `_start_preload`).  Chosen over synchronous preload because a full wavelength is ~124 frames × ~50 ms/frame decode = several seconds; blocking the UI for that would be unacceptable.  A generation counter (`_preload_gen`) cancels in-flight preloads when the wavelength switches or the window is resized (since surfaces are scaled to screen dimensions).  Render loop and editor both check `_surface_cache` first and fall back to `_load_surface()` for frames not yet cached.
 
