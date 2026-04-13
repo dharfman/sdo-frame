@@ -44,6 +44,18 @@ Working single-file prototype on macOS. Core playback, download, caching, and
 frame editing implemented. Surface pre-loader and cross-platform font fallback 
 complete. Pi performance groundwork in progress.
 
+## Architecture decisions
+
+- **Data loading priority:** user dataset (`~/.sdo_frame/dataset/`) → bundled dataset (`./dataset/` or `/opt/sdo_frame/dataset/`) → live NASA download → no-data placeholder. Playlist merges bundled + user dataset + rolling cache into one sorted list.
+- **Two-tier storage:** bundled dataset (read-only, ships with device) stays separate from user-updated dataset (`~/.sdo_frame/dataset/`) and rolling live cache (`~/.sdo_frame/cache/`).
+- **Manifest:** `manifest.json` (small, always loaded) + `checksums.json` (loaded only for integrity checks). Schema includes `dataset_id`, `dataset_version` (YYYY.N.P), `resolution_px`, `frame_counts`, `update_url` (null until remote updates are implemented).
+- **Update flow:** staged atomic swap — downloads to `~/.sdo_frame/update-staging/`, verified, then renamed into place. Previous dataset kept as `dataset-backup/` for one-generation rollback.
+- **Update host:** GitHub Releases (deferred — implement local loading first).
+- **Dataset scope:** automated weekly snapshots (52 Sundays/year, all wavelengths including HMIc) + manually curated highlights subset for device shipments.
+- **Pre-scale resolution:** ship at native 1024px for now; re-run prescale tooling once Pi display hardware is locked.
+- **Bundled dataset path:** `./dataset/` relative to script for prototype; `/opt/sdo_frame/dataset/` when packaging for distribution.
+- **Auto-update:** manual only via `U` key. No silent network calls. Optional status badge after user triggers a version check.
+
 ## Data facts
 - AIA wavelengths (0171, 0193, 0211, 0304): ~10min cadence, ~130 frames/day
 - HMIc: 15min cadence, ~87-96 frames/day
@@ -54,13 +66,22 @@ complete. Pi performance groundwork in progress.
 - Per-wavelength MAX_CACHE is a future option if needed
 
 ## Active TODOs
-- [ ] Design self-hosted curated dataset architecture
-- [ ] Manifest-based annual dataset update system
-- [ ] Dataset cleaning/curation tooling for pre-loaded device shipments
-- [ ] Offline-first architecture (pre-loaded dataset vs. live NASA downloads)
+
+### Offline-first architecture
+- [ ] Implement two-tier storage loader (bundled dataset + user dataset + rolling cache, merged playlist)
+- [ ] Staged atomic dataset swap (update flow: stage → verify → rename → backup)
+- [ ] tools/download_dataset.py — download weekly snapshots from NASA browse pages for a date range
+- [ ] tools/validate_dataset.py — run defect-detection passes (corrupt/duplicate/gap_neighbour), report + optional --fix
+- [ ] tools/prescale_images.py — resize dataset images to target resolution (deferred until Pi display hardware locked)
+- [ ] tools/generate_manifest.py — scan dataset dir, compute SHA-256s, write manifest.json + checksums.json
+- [ ] tools/package_dataset.py — verify manifest, spot-check files, produce distributable tar.gz/zip
+
+### Hardware / Pi
 - [ ] Raspberry Pi hardware targeting and constraints
 - [ ] Pre-scale images to display resolution on download — see PI-PERF comments in sdo_frame.py `_load_surface()`.  Would let the thumbnail() call become a no-op and shrink cache files on disk.
 - [ ] Bundle a monospace .ttf in assets/fonts/ for pixel-perfect font rendering on Pi — see TODO comment in `SDOFrame.__init__()`
+
+### Performance
 - [ ] Preload all wavelengths eagerly in the background (currently only the active wavelength is preloaded; switching wavelength starts a fresh preload from zero, which causes a brief cold-load stutter on slow storage)
 - [ ] Surface cache is keyed by Path and sized to the current screen resolution.  A future "pre-scale on download" optimisation could remove the screen-size dependency and let a single set of Surfaces survive window resizes without invalidation.
 
