@@ -70,11 +70,6 @@ complete. Pi performance groundwork in progress.
 ### Offline-first architecture
 - [ ] Implement two-tier storage loader (bundled dataset + user dataset + rolling cache, merged playlist)
 - [ ] Staged atomic dataset swap (update flow: stage → verify → rename → backup)
-- [x] tools/download_dataset.py — download weekly snapshots from NASA browse pages for a date range
-- [x] tools/validate_dataset.py — run defect-detection passes (zero_byte/corrupt/duplicate_stem/unparseable_stem/gap), report + optional --fix
-- [x] tools/prescale_images.py — resize dataset images to target resolution (deferred until Pi display hardware locked)
-- [ ] tools/generate_manifest.py — scan dataset dir, compute SHA-256s, write manifest.json + checksums.json
-- [ ] tools/package_dataset.py — verify manifest, spot-check files, produce distributable tar.gz/zip
 
 ### Hardware / Pi
 - [ ] Raspberry Pi hardware targeting and constraints
@@ -86,6 +81,15 @@ complete. Pi performance groundwork in progress.
 - [ ] Surface cache is keyed by Path and sized to the current screen resolution.  A future "pre-scale on download" optimisation could remove the screen-size dependency and let a single set of Surfaces survive window resizes without invalidation.
 
 ## Completed
+
+### Five-tool dataset pipeline (complete)
+- [x] tools/download_dataset.py — download weekly snapshots from NASA browse pages for a date range; resumable, parallel, per-date skip if already complete
+- [x] tools/validate_dataset.py — five defect-detection passes (zero_byte, corrupt, duplicate_stem, unparseable_stem, gap); report + optional --fix
+- [x] tools/prescale_images.py — resize dataset images to target resolution using LANCZOS; skip-existing for resumable runs; deferred until Pi display hardware locked
+- [x] tools/generate_manifest.py — scan dataset dir, compute SHA-256 per file, write manifest.json (key-ordered, no sort_keys) + checksums.json (files sorted); checksums_sha256 in manifest is the SHA-256 of checksums.json as written, forming an integrity chain; LF line endings enforced for hash stability across platforms
+- [x] tools/package_dataset.py — three-step pre-packaging verification (manifest fields, checksums.json hash vs manifest, 5% random spot-check with --seed for reproducibility); single-pass archive creation writing tar.gz + zip simultaneously from one file read per image; internal paths rooted at dataset_id; --dry-run computes and prints everything but writes nothing; --force skips overwrite prompt
+
+### App
 - [x] Investigate wavelength frame count discrepancy and cadence differences — Not a bug — AIA instruments (0171, 0193, 0211, 0304) publish at ~10min cadence (~130 frames/day, capped by MAX_CACHE). HMI Continuum (HMIc) is a separate instrument at 15min cadence (~87-96 frames/day). Frame counts are expected to differ. MAX_CACHE=130 is correct for AIA; HMIc will naturally produce fewer frames.
 - [x] Cross-platform font fallback chain — no longer depends on macOS "Menlo" font
 - [x] Surface pre-load at wavelength load time (PI-PERF).  Implemented as async background thread (`_preload_surfaces` / `_start_preload`).  Chosen over synchronous preload because a full wavelength is ~124 frames × ~50 ms/frame decode = several seconds; blocking the UI for that would be unacceptable.  A generation counter (`_preload_gen`) cancels in-flight preloads when the wavelength switches or the window is resized (since surfaces are scaled to screen dimensions).  Render loop and editor both check `_surface_cache` first and fall back to `_load_surface()` for frames not yet cached.
