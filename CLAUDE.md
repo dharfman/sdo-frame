@@ -32,7 +32,7 @@ requirements.txt     # dependencies
 --cached, --clean, --gaps, --clear-cache, --wavelength
 
 ## Key keyboard controls
-F (fullscreen), W (wavelength), C (cycle), L (live), E (editor), D (download), Q (quit), +/- (speed)
+F (fullscreen), W (wavelength), C (cycle), L (live), E (editor), D (download), V (integrity spot-check), Q (quit), +/- (speed)
 
 ## Code style
 - PEP8, type hints preferred
@@ -68,7 +68,8 @@ complete. Pi performance groundwork in progress.
 ## Active TODOs
 
 ### Offline-first architecture
-- [ ] Implement two-tier storage loader (bundled dataset + user dataset + rolling cache, merged playlist)
+- [x] Implement manifest-aware three-source playlist loader (user dataset + bundled dataset + rolling cache, merged and deduplicated by stem, chronologically sorted)
+- [x] Fix `_preload_surfaces()` / `_reload_playlist()` drift — preloader now iterates the provided playlist snapshot rather than re-scanning the cache directory
 - [ ] Staged atomic dataset swap (update flow: stage → verify → rename → backup)
 
 ### Hardware / Pi
@@ -90,6 +91,11 @@ complete. Pi performance groundwork in progress.
 - [x] tools/package_dataset.py — three-step pre-packaging verification (manifest fields, checksums.json hash vs manifest, 5% random spot-check with --seed for reproducibility); single-pass archive creation writing tar.gz + zip simultaneously from one file read per image; internal paths rooted at dataset_id; --dry-run computes and prints everything but writes nothing; --force skips overwrite prompt
 
 ### App
+- [x] Manifest-aware playlist loader — `_load_dataset_manifest()` (standalone helper) searches three paths, validates manifest fields, chain-verifies checksums.json. Results stored in `self._dataset_dir` (Path or None) and `self._dataset_status` ("ok" | "not_found" | "validation_failed"). Runs once in `__init__` before the event loop.
+- [x] Three-source playlist merge — `_merge_playlist()` merges user dataset, bundled dataset, and rolling cache; deduplicates by stem (first source wins); chronological sort. Falls back to cache-only when `_dataset_dir` is None.
+- [x] `_preload_surfaces()` drift fix — now accepts `playlist: list[Path]` parameter; `_start_preload()` passes a snapshot of `self._playlist` so preloader and playlist are always in sync.
+- [x] V key integrity spot-check — `_start_verify()` samples 5% of checksums.json (min 1, max 20 files) in a background thread; progress and result shown in the overlay for 5 s.
+- [x] Dataset status badge in overlay — `[no dataset]` or `[dataset error]` shown bottom-left when `_dataset_status != "ok"`.
 - [x] Investigate wavelength frame count discrepancy and cadence differences — Not a bug — AIA instruments (0171, 0193, 0211, 0304) publish at ~10min cadence (~130 frames/day, capped by MAX_CACHE). HMI Continuum (HMIc) is a separate instrument at 15min cadence (~87-96 frames/day). Frame counts are expected to differ. MAX_CACHE=130 is correct for AIA; HMIc will naturally produce fewer frames.
 - [x] Cross-platform font fallback chain — no longer depends on macOS "Menlo" font
 - [x] Surface pre-load at wavelength load time (PI-PERF).  Implemented as async background thread (`_preload_surfaces` / `_start_preload`).  Chosen over synchronous preload because a full wavelength is ~124 frames × ~50 ms/frame decode = several seconds; blocking the UI for that would be unacceptable.  A generation counter (`_preload_gen`) cancels in-flight preloads when the wavelength switches or the window is resized (since surfaces are scaled to screen dimensions).  Render loop and editor both check `_surface_cache` first and fall back to `_load_surface()` for frames not yet cached.

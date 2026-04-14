@@ -21,6 +21,9 @@ Controls:
   D         Toggle auto-download on/off
 """
 
+import hashlib
+import json
+import random
 import re
 import sys
 import time
@@ -308,6 +311,87 @@ def draw_progress_bar(surface: pygame.Surface, rect: pygame.Rect,
     pygame.draw.rect(surface, (60, 60, 60), rect, width=1, border_radius=6)
 
 
+# ── Dataset manifest loader ───────────────────────────────────────────────────
+
+_MANIFEST_REQUIRED_FIELDS = frozenset({
+    "dataset_id", "dataset_version", "resolution_px",
+    "frame_counts", "wavelengths", "checksums_sha256", "generated_at",
+})
+
+
+def _load_dataset_manifest(script_dir: Path) -> tuple[Optional[Path], str]:
+    """Locate, validate, and chain-verify the bundled dataset manifest.
+
+    Searches these paths in order and loads the first manifest.json found:
+      1. ~/.sdo_frame/dataset/     (user dataset)
+      2. <script_dir>/dataset/     (bundled, dev path)
+      3. /opt/sdo_frame/dataset/   (bundled, production path)
+
+    Returns (dataset_dir, status) where status is one of:
+      "ok"                — manifest found and fully validated
+      "not_found"         — no manifest.json found at any search path
+      "validation_failed" — manifest found but field check or checksum failed
+    """
+    search_paths = [
+        Path.home() / ".sdo_frame" / "dataset",
+        script_dir / "dataset",
+        Path("/opt/sdo_frame/dataset"),
+    ]
+
+    dataset_dir: Optional[Path] = None
+    for candidate in search_paths:
+        if (candidate / "manifest.json").exists():
+            dataset_dir = candidate
+            break
+
+    if dataset_dir is None:
+        print("[dataset] no manifest.json found at any search path", file=sys.stderr)
+        return None, "not_found"
+
+    # ── Validate manifest fields ──────────────────────────────────────────────
+    manifest_path = dataset_dir / "manifest.json"
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except Exception as exc:
+        print(f"[dataset] manifest.json read error: {exc}", file=sys.stderr)
+        return None, "validation_failed"
+
+    missing = _MANIFEST_REQUIRED_FIELDS - manifest.keys()
+    if missing:
+        print(
+            f"[dataset] manifest.json missing fields: {', '.join(sorted(missing))}",
+            file=sys.stderr,
+        )
+        return None, "validation_failed"
+
+    # ── Chain-verify checksums.json ───────────────────────────────────────────
+    checksums_path = dataset_dir / "checksums.json"
+    if not checksums_path.exists():
+        print("[dataset] checksums.json not found", file=sys.stderr)
+        return None, "validation_failed"
+
+    try:
+        checksums_bytes = checksums_path.read_bytes()
+    except Exception as exc:
+        print(f"[dataset] checksums.json read error: {exc}", file=sys.stderr)
+        return None, "validation_failed"
+
+    actual_hash   = hashlib.sha256(checksums_bytes).hexdigest()
+    expected_hash = manifest["checksums_sha256"]
+    if actual_hash != expected_hash:
+        print(
+            f"[dataset] checksums.json hash mismatch "
+            f"(expected {expected_hash[:16]}…, got {actual_hash[:16]}…)",
+            file=sys.stderr,
+        )
+        return None, "validation_failed"
+
+    print(f"[dataset] manifest ok — {manifest.get('dataset_id', '?')} "
+          f"v{manifest.get('dataset_version', '?')}", file=sys.stderr)
+    return dataset_dir, "ok"
+
+
 # ── Application ───────────────────────────────────────────────────────────────
 
 class SDOFrame:
@@ -340,6 +424,14 @@ class SDOFrame:
         # falling back to the per-frame _load_surface() call.
         self._surface_cache: dict[Path, pygame.Surface] = {}
         self._preload_gen   = 0   # incremented on every cache invalidation
+
+        # Dataset manifest (validated once at startup before the event loop).
+        self._dataset_dir: Optional[Path] = None
+        self._dataset_status: str = "not_found"   # "ok" | "not_found" | "validation_failed"
+        self._verify_status: Optional[str] = None  # shown in overlay during/after V key check
+        self._dataset_dir, self._dataset_status = _load_dataset_manifest(
+            Path(__file__).parent
+        )
 
         pygame.init()
         info = pygame.display.Info()
@@ -463,10 +555,38 @@ class SDOFrame:
             cached = self.cache.latest(self._wl)
             self._playlist = [cached] if cached else []
         else:
-            self._playlist = self.cache.history(self._wl)
+            self._playlist = self._merge_playlist(self._wl)
         if self._frame_idx >= len(self._playlist):
             self._frame_idx = max(0, len(self._playlist) - 1)
         self._start_preload(self._wl)
+
+    def _merge_playlist(self, wl: str) -> list[Path]:
+        """Merge images from user dataset, bundled dataset, and rolling cache.
+
+        Priority order: user dataset > bundled dataset > rolling cache.
+        Files with the same stem (timestamp) from a higher-priority source
+        shadow those from lower-priority sources.  Falls back to cache-only
+        when self._dataset_dir is None.
+        """
+        if self._dataset_dir is None:
+            return list(self.cache.history(wl))
+
+        _FILE_RE = re.compile(r'^\d{8}_\d{6}\.jpg$')
+        sources: list[Path] = [
+            Path.home() / ".sdo_frame" / "dataset" / wl,  # user dataset
+            self._dataset_dir / wl,                        # bundled dataset
+            self.cache.root / wl,                          # rolling cache
+        ]
+
+        seen: dict[str, Path] = {}   # stem → first-seen Path
+        for source_dir in sources:
+            if not source_dir.exists():
+                continue
+            for p in sorted(source_dir.glob("*.jpg")):
+                if _FILE_RE.match(p.name) and p.stem not in seen:
+                    seen[p.stem] = p
+
+        return sorted(seen.values(), key=lambda p: p.stem)
 
     def _switch_wavelength(self):
         # Preserve relative position across wavelengths
@@ -507,28 +627,79 @@ class SDOFrame:
         """Invalidate the Surface cache and start a background pre-load for `wl`."""
         self._surface_cache.clear()
         self._preload_gen += 1
-        gen = self._preload_gen
+        gen      = self._preload_gen
+        playlist = list(self._playlist)   # snapshot so preloader stays in sync
         threading.Thread(
             target=self._preload_surfaces,
-            args=(wl, gen),
+            args=(wl, gen, playlist),
             daemon=True,
             name=f"preload-{wl}",
         ).start()
 
-    def _preload_surfaces(self, wl: str, gen: int):
-        """Build pygame.Surface objects for every cached frame in `wl`.
+    def _preload_surfaces(self, wl: str, gen: int, playlist: list[Path]):
+        """Build pygame.Surface objects for every frame in playlist.
 
         Runs in a background thread.  Returns early when `gen` is superseded
         (wavelength switch, window resize, or playlist reload started a newer
         preload) so we never waste time building stale surfaces.
+        Iterates the provided playlist rather than re-scanning the cache
+        directory, ensuring the preloader and playlist are always in sync.
         """
-        for path in self.cache.history(wl):
+        for path in playlist:
             if not self._running or self._preload_gen != gen:
                 return
             if path not in self._surface_cache:
                 surf = self._load_surface(path)
                 if surf is not None and self._preload_gen == gen:
                     self._surface_cache[path] = surf
+
+    # ── Integrity spot-check (V key) ─────────────────────────────────────────
+
+    def _start_verify(self):
+        """Sample 5% of checksums.json and re-hash each file in a background thread."""
+        if self._dataset_dir is None:
+            self._verify_status = "No dataset loaded"
+            return
+
+        checksums_path = self._dataset_dir / "checksums.json"
+        try:
+            with open(checksums_path, encoding="utf-8") as fh:
+                checksums = json.load(fh)
+            files_dict: dict[str, str] = checksums.get("files", {})
+        except Exception as exc:
+            self._verify_status = f"Verify error: {exc}"
+            return
+
+        all_entries = list(files_dict.items())   # [(rel_path, "sha256:<hex>"), ...]
+        total = len(all_entries)
+        if total == 0:
+            self._verify_status = "Integrity check: no files in checksums.json"
+            return
+
+        sample_n = max(1, min(20, int(total * 0.05)))
+        sample   = random.sample(all_entries, sample_n)
+
+        def _run():
+            for i, (rel_path, expected_str) in enumerate(sample, 1):
+                self._verify_status = f"Verifying… {i}/{sample_n} files"
+                path = self._dataset_dir / rel_path
+                try:
+                    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+                except Exception:
+                    self._verify_status = f"Integrity check FAILED: {path.name}"
+                    return
+                expected = expected_str.replace("sha256:", "")
+                if actual != expected:
+                    self._verify_status = f"Integrity check FAILED: {path.name}"
+                    return
+            self._verify_status = f"Integrity check passed ({sample_n} files sampled)"
+            time.sleep(5)
+            # Clear only if the result message hasn't been replaced by a new check
+            if self._verify_status and "passed" in self._verify_status:
+                self._verify_status = None
+
+        self._verify_status = f"Verifying… 0/{sample_n} files"
+        threading.Thread(target=_run, daemon=True, name="verify").start()
 
     # ── Loading screen ────────────────────────────────────────────────────────
 
@@ -603,7 +774,7 @@ class SDOFrame:
 
         # Top-left: key hints
         hints = render(self._font_hint,
-                       "L=live  W=wavelength  C=cycle  F=fullscreen  ←→=step  +/-=speed  D=download  E=editor  Q=quit",
+                       "L=live  W=wavelength  C=cycle  F=fullscreen  ←→=step  +/-=speed  D=download  E=editor  V=verify  Q=quit",
                        (50, 50, 50))
         self._screen.blit(hints, (14, 10))
 
@@ -631,10 +802,29 @@ class SDOFrame:
             info_surf = render(self._font_info, f"NASA / SDO  ·  {label}  ·  {ts}", TEXT_BRT)
             self._screen.blit(info_surf, (sw - info_surf.get_width() - 14, 10))
 
-        # Bottom-left: status
+        # Bottom-left: status + optional dataset badge
         _, _, label = self._get_progress()
         status_surf = render(self._font_status, label, TEXT_DIM)
         self._screen.blit(status_surf, (14, sh - status_surf.get_height() - 12))
+
+        if self._dataset_status != "ok":
+            _badge_text = {
+                "not_found":         "[no dataset]",
+                "validation_failed": "[dataset error]",
+            }.get(self._dataset_status, f"[{self._dataset_status}]")
+            badge_surf = render(self._font_status, _badge_text, TEXT_DIM)
+            self._screen.blit(
+                badge_surf,
+                (14, sh - status_surf.get_height() - badge_surf.get_height() - 16),
+            )
+
+        # Bottom-centre: verify status (during and after V key check)
+        if self._verify_status:
+            verify_surf = render(self._font_status, self._verify_status, TEXT_MID)
+            self._screen.blit(
+                verify_surf,
+                (sw // 2 - verify_surf.get_width() // 2, sh - verify_surf.get_height() - 12),
+            )
 
     # ── Editor mode ───────────────────────────────────────────────────────────
 
@@ -881,6 +1071,9 @@ class SDOFrame:
                         else:
                             with self._dl_lock:
                                 self._dl_label = "Using cached images  (D = enable downloading)"
+
+                    elif event.key == pygame.K_v:
+                        self._start_verify()
 
                 elif not self._editing and event.type == pygame.VIDEORESIZE and not self._fullscreen:
                     self._screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)
