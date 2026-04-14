@@ -72,7 +72,7 @@ complete. Pi performance groundwork in progress.
 - [ ] Staged atomic dataset swap (update flow: stage → verify → rename → backup)
 - [x] tools/download_dataset.py — download weekly snapshots from NASA browse pages for a date range
 - [x] tools/validate_dataset.py — run defect-detection passes (zero_byte/corrupt/duplicate_stem/unparseable_stem/gap), report + optional --fix
-- [ ] tools/prescale_images.py — resize dataset images to target resolution (deferred until Pi display hardware locked)
+- [x] tools/prescale_images.py — resize dataset images to target resolution (deferred until Pi display hardware locked)
 - [ ] tools/generate_manifest.py — scan dataset dir, compute SHA-256s, write manifest.json + checksums.json
 - [ ] tools/package_dataset.py — verify manifest, spot-check files, produce distributable tar.gz/zip
 
