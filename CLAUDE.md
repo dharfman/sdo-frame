@@ -32,7 +32,24 @@ requirements.txt     # dependencies
 --cached, --clean, --gaps, --clear-cache, --wavelength
 
 ## Key keyboard controls
-F (fullscreen), W (wavelength), C (cycle), L (live), E (editor), D (download), V (integrity spot-check), Q (quit), +/- (speed)
+F (fullscreen), W (wavelength), C (cycle), L (live), E (editor), D (download), V (integrity spot-check), U (dataset update), Q (quit), +/- (speed)
+
+## U key — dataset update flow
+Pressing U triggers a staged atomic dataset update:
+1. Reads `update_url` from `self._manifest`; shows "No update source configured" if absent.
+2. Background thread: connectivity check (HEAD to `update_url`, 3s timeout).
+3. Fetches remote `manifest.json`; compares `dataset_version` (YYYY.N.P tuple).
+4. If already current, shows "Dataset is up to date (YYYY.N.P)".
+5. If newer version available, shows Y/N confirmation prompt at centre-screen.
+   - Y: proceeds; any other key (or 60s timeout): shows "Update cancelled".
+6. Streams `<base_url>/<dataset_id>.tar.gz` to `~/.sdo_frame/update-staging/` with MB progress.
+7. Verifies SHA-256 against `archive_sha256` in remote manifest (skipped with warning if null).
+8. Unpacks archive; renames extracted root to `update-staging/dataset/`.
+9. Validates staged dataset (manifest fields + checksums chain).
+10. Atomic swap: deletes old `dataset-backup/`, renames `dataset/` → `dataset-backup/`, renames `update-staging/dataset/` → `dataset/`.
+11. Post-swap validation; on failure: auto-rollback to backup if available, else cache-only fallback.
+12. On success: reloads manifest, playlist, shows "Dataset updated to YYYY.N.P" for 5s.
+Pressing U while an update is already running shows "Update already in progress".
 
 ## Code style
 - PEP8, type hints preferred
@@ -48,7 +65,7 @@ complete. Pi performance groundwork in progress.
 
 - **Data loading priority:** user dataset (`~/.sdo_frame/dataset/`) → bundled dataset (`./dataset/` or `/opt/sdo_frame/dataset/`) → live NASA download → no-data placeholder. Playlist merges bundled + user dataset + rolling cache into one sorted list.
 - **Two-tier storage:** bundled dataset (read-only, ships with device) stays separate from user-updated dataset (`~/.sdo_frame/dataset/`) and rolling live cache (`~/.sdo_frame/cache/`).
-- **Manifest:** `manifest.json` (small, always loaded) + `checksums.json` (loaded only for integrity checks). Schema includes `dataset_id`, `dataset_version` (YYYY.N.P), `resolution_px`, `frame_counts`, `update_url` (null until remote updates are implemented).
+- **Manifest:** `manifest.json` (small, always loaded) + `checksums.json` (loaded only for integrity checks). Schema includes `dataset_id`, `dataset_version` (YYYY.N.P), `resolution_px`, `frame_counts`, `update_url` (null until remote update URL is set), `archive_sha256` (SHA-256 of the `.tar.gz` archive; null if not generated — hash check is skipped with a warning).
 - **Update flow:** staged atomic swap — downloads to `~/.sdo_frame/update-staging/`, verified, then renamed into place. Previous dataset kept as `dataset-backup/` for one-generation rollback.
 - **Update host:** GitHub Releases (deferred — implement local loading first).
 - **Dataset scope:** automated weekly snapshots (52 Sundays/year, all wavelengths including HMIc) + manually curated highlights subset for device shipments.
@@ -70,7 +87,7 @@ complete. Pi performance groundwork in progress.
 ### Offline-first architecture
 - [x] Implement manifest-aware three-source playlist loader (user dataset + bundled dataset + rolling cache, merged and deduplicated by stem, chronologically sorted)
 - [x] Fix `_preload_surfaces()` / `_reload_playlist()` drift — preloader now iterates the provided playlist snapshot rather than re-scanning the cache directory
-- [ ] Staged atomic dataset swap (update flow: stage → verify → rename → backup)
+- [x] Staged atomic dataset swap (update flow: stage → verify → rename → backup)
 
 ### Hardware / Pi
 - [ ] Raspberry Pi hardware targeting and constraints
@@ -87,14 +104,16 @@ complete. Pi performance groundwork in progress.
 - [x] tools/download_dataset.py — download weekly snapshots from NASA browse pages for a date range; resumable, parallel, per-date skip if already complete
 - [x] tools/validate_dataset.py — five defect-detection passes (zero_byte, corrupt, duplicate_stem, unparseable_stem, gap); report + optional --fix
 - [x] tools/prescale_images.py — resize dataset images to target resolution using LANCZOS; skip-existing for resumable runs; deferred until Pi display hardware locked
-- [x] tools/generate_manifest.py — scan dataset dir, compute SHA-256 per file, write manifest.json (key-ordered, no sort_keys) + checksums.json (files sorted); checksums_sha256 in manifest is the SHA-256 of checksums.json as written, forming an integrity chain; LF line endings enforced for hash stability across platforms
+- [x] tools/generate_manifest.py — scan dataset dir, compute SHA-256 per file, write manifest.json (key-ordered, no sort_keys) + checksums.json (files sorted); checksums_sha256 in manifest is the SHA-256 of checksums.json as written, forming an integrity chain; LF line endings enforced for hash stability across platforms; `--archive-sha256 TEXT` optional flag writes `archive_sha256` field (null if omitted)
 - [x] tools/package_dataset.py — three-step pre-packaging verification (manifest fields, checksums.json hash vs manifest, 5% random spot-check with --seed for reproducibility); single-pass archive creation writing tar.gz + zip simultaneously from one file read per image; internal paths rooted at dataset_id; --dry-run computes and prints everything but writes nothing; --force skips overwrite prompt
 
 ### App
-- [x] Manifest-aware playlist loader — `_load_dataset_manifest()` (standalone helper) searches three paths, validates manifest fields, chain-verifies checksums.json. Results stored in `self._dataset_dir` (Path or None) and `self._dataset_status` ("ok" | "not_found" | "validation_failed"). Runs once in `__init__` before the event loop.
+- [x] Manifest-aware playlist loader — `_load_dataset_manifest()` (standalone helper) searches three paths, validates manifest fields, chain-verifies checksums.json. Returns `(dataset_dir, status, manifest_dict)` 3-tuple (extended from 2-tuple to expose parsed manifest to `__init__`). Validation logic extracted into `_validate_manifest_dir(dataset_dir)` → `(ok, reason, manifest_dict)` so the update flow can reuse it without path-searching. Results stored in `self._dataset_dir`, `self._dataset_status`, and `self._manifest`. Runs once in `__init__` before the event loop.
 - [x] Three-source playlist merge — `_merge_playlist()` merges user dataset, bundled dataset, and rolling cache; deduplicates by stem (first source wins); chronological sort. Falls back to cache-only when `_dataset_dir` is None.
 - [x] `_preload_surfaces()` drift fix — now accepts `playlist: list[Path]` parameter; `_start_preload()` passes a snapshot of `self._playlist` so preloader and playlist are always in sync.
 - [x] V key integrity spot-check — `_start_verify()` samples 5% of checksums.json (min 1, max 20 files) in a background thread; progress and result shown in the overlay for 5 s.
+- [x] U key staged atomic dataset update — `_start_update()` / `_update_flow()`: background thread handles connectivity check, remote manifest fetch, version comparison, Y/N confirmation (via `threading.Event`), streaming download with progress overlay, sha256 verification, tarfile unpack, staged validation, atomic rename swap, post-swap validation with auto-rollback, cache-only fallback. `_update_lock` prevents concurrent updates. New instance variables: `_manifest` (parsed manifest dict), `_update_status` (overlay text), `_update_awaiting_confirm` (Y/N intercept flag), `_update_confirmed`, `_update_confirm_event`, `_update_lock`.
+- [x] `generate_manifest.py` — added `--archive-sha256 TEXT` optional flag; writes `archive_sha256` field to `manifest.json` (null if not provided, hash check skipped with warning).
 - [x] Dataset status badge in overlay — `[no dataset]` or `[dataset error]` shown bottom-left when `_dataset_status != "ok"`.
 - [x] Investigate wavelength frame count discrepancy and cadence differences — Not a bug — AIA instruments (0171, 0193, 0211, 0304) publish at ~10min cadence (~130 frames/day, capped by MAX_CACHE). HMI Continuum (HMIc) is a separate instrument at 15min cadence (~87-96 frames/day). Frame counts are expected to differ. MAX_CACHE=130 is correct for AIA; HMIc will naturally produce fewer frames.
 - [x] Cross-platform font fallback chain — no longer depends on macOS "Menlo" font

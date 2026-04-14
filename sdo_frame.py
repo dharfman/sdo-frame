@@ -25,11 +25,14 @@ import hashlib
 import json
 import random
 import re
+import shutil
 import sys
+import tarfile
 import time
 import socket
 import argparse
 import threading
+import urllib.request
 from pathlib import Path
 from datetime import datetime, timedelta, date
 from typing import Optional
@@ -319,7 +322,51 @@ _MANIFEST_REQUIRED_FIELDS = frozenset({
 })
 
 
-def _load_dataset_manifest(script_dir: Path) -> tuple[Optional[Path], str]:
+def _validate_manifest_dir(
+    dataset_dir: Path,
+) -> tuple[bool, str, Optional[dict]]:
+    """Validate manifest.json + checksums.json in dataset_dir.
+
+    Returns (ok, reason, manifest_dict).  reason is "ok" on success or a
+    short human-readable description of the failure.
+    """
+    manifest_path = dataset_dir / "manifest.json"
+    if not manifest_path.exists():
+        return False, "manifest.json not found", None
+
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except Exception as exc:
+        return False, f"manifest.json read error: {exc}", None
+
+    missing = _MANIFEST_REQUIRED_FIELDS - manifest.keys()
+    if missing:
+        return False, f"missing fields: {', '.join(sorted(missing))}", None
+
+    checksums_path = dataset_dir / "checksums.json"
+    if not checksums_path.exists():
+        return False, "checksums.json not found", None
+
+    try:
+        checksums_bytes = checksums_path.read_bytes()
+    except Exception as exc:
+        return False, f"checksums.json read error: {exc}", None
+
+    actual_hash   = hashlib.sha256(checksums_bytes).hexdigest()
+    expected_hash = manifest["checksums_sha256"]
+    if actual_hash != expected_hash:
+        return False, (
+            f"checksums.json hash mismatch "
+            f"(expected {expected_hash[:16]}…, got {actual_hash[:16]}…)"
+        ), None
+
+    return True, "ok", manifest
+
+
+def _load_dataset_manifest(
+    script_dir: Path,
+) -> tuple[Optional[Path], str, Optional[dict]]:
     """Locate, validate, and chain-verify the bundled dataset manifest.
 
     Searches these paths in order and loads the first manifest.json found:
@@ -327,10 +374,11 @@ def _load_dataset_manifest(script_dir: Path) -> tuple[Optional[Path], str]:
       2. <script_dir>/dataset/     (bundled, dev path)
       3. /opt/sdo_frame/dataset/   (bundled, production path)
 
-    Returns (dataset_dir, status) where status is one of:
+    Returns (dataset_dir, status, manifest) where status is one of:
       "ok"                — manifest found and fully validated
       "not_found"         — no manifest.json found at any search path
       "validation_failed" — manifest found but field check or checksum failed
+    manifest is the parsed dict on "ok", None otherwise.
     """
     search_paths = [
         Path.home() / ".sdo_frame" / "dataset",
@@ -346,50 +394,79 @@ def _load_dataset_manifest(script_dir: Path) -> tuple[Optional[Path], str]:
 
     if dataset_dir is None:
         print("[dataset] no manifest.json found at any search path", file=sys.stderr)
-        return None, "not_found"
+        return None, "not_found", None
 
-    # ── Validate manifest fields ──────────────────────────────────────────────
-    manifest_path = dataset_dir / "manifest.json"
-    try:
-        with open(manifest_path, encoding="utf-8") as fh:
-            manifest = json.load(fh)
-    except Exception as exc:
-        print(f"[dataset] manifest.json read error: {exc}", file=sys.stderr)
-        return None, "validation_failed"
+    ok, reason, manifest = _validate_manifest_dir(dataset_dir)
+    if not ok:
+        print(f"[dataset] {reason}", file=sys.stderr)
+        return None, "validation_failed", None
 
-    missing = _MANIFEST_REQUIRED_FIELDS - manifest.keys()
-    if missing:
-        print(
-            f"[dataset] manifest.json missing fields: {', '.join(sorted(missing))}",
-            file=sys.stderr,
-        )
-        return None, "validation_failed"
-
-    # ── Chain-verify checksums.json ───────────────────────────────────────────
-    checksums_path = dataset_dir / "checksums.json"
-    if not checksums_path.exists():
-        print("[dataset] checksums.json not found", file=sys.stderr)
-        return None, "validation_failed"
-
-    try:
-        checksums_bytes = checksums_path.read_bytes()
-    except Exception as exc:
-        print(f"[dataset] checksums.json read error: {exc}", file=sys.stderr)
-        return None, "validation_failed"
-
-    actual_hash   = hashlib.sha256(checksums_bytes).hexdigest()
-    expected_hash = manifest["checksums_sha256"]
-    if actual_hash != expected_hash:
-        print(
-            f"[dataset] checksums.json hash mismatch "
-            f"(expected {expected_hash[:16]}…, got {actual_hash[:16]}…)",
-            file=sys.stderr,
-        )
-        return None, "validation_failed"
-
-    print(f"[dataset] manifest ok — {manifest.get('dataset_id', '?')} "
+    print(f"[dataset] manifest ok — {manifest.get('dataset_id', '?')} "  # type: ignore[union-attr]
           f"v{manifest.get('dataset_version', '?')}", file=sys.stderr)
-    return dataset_dir, "ok"
+    return dataset_dir, "ok", manifest
+
+
+# ── Update helpers ────────────────────────────────────────────────────────────
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    """Parse 'YYYY.N.P' into a comparable tuple of ints."""
+    try:
+        return tuple(int(x) for x in version.split("."))
+    except (ValueError, AttributeError):
+        return (0,)
+
+
+def _check_update_url(url: str) -> bool:
+    """Quick connectivity check: attempt HEAD request to url with 3s timeout."""
+    try:
+        req = urllib.request.Request(url, method="HEAD")
+        urllib.request.urlopen(req, timeout=3)
+        return True
+    except Exception:
+        return False
+
+
+def _fetch_remote_manifest(url: str) -> Optional[dict]:
+    """Fetch and parse a JSON manifest from url. Returns None on any failure."""
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            return json.loads(resp.read())
+    except Exception as exc:
+        print(f"[update] failed to fetch remote manifest: {exc}", file=sys.stderr)
+        return None
+
+
+def _stream_download(
+    url: str,
+    dest: Path,
+    progress_cb,  # (downloaded: int, total: int) -> None
+) -> bool:
+    """Stream-download url to dest, calling progress_cb after each chunk."""
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            total      = int(resp.headers.get("Content-Length") or 0)
+            downloaded = 0
+            with open(dest, "wb") as fh:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    downloaded += len(chunk)
+                    progress_cb(downloaded, total)
+        return True
+    except Exception as exc:
+        print(f"[update] download failed: {exc}", file=sys.stderr)
+        return False
+
+
+def _sha256_path(path: Path) -> str:
+    """Compute SHA-256 hex digest of a file using streaming reads."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 # ── Application ───────────────────────────────────────────────────────────────
@@ -428,10 +505,18 @@ class SDOFrame:
         # Dataset manifest (validated once at startup before the event loop).
         self._dataset_dir: Optional[Path] = None
         self._dataset_status: str = "not_found"   # "ok" | "not_found" | "validation_failed"
+        self._manifest: Optional[dict] = None      # parsed manifest.json data
         self._verify_status: Optional[str] = None  # shown in overlay during/after V key check
-        self._dataset_dir, self._dataset_status = _load_dataset_manifest(
+        self._dataset_dir, self._dataset_status, self._manifest = _load_dataset_manifest(
             Path(__file__).parent
         )
+
+        # Update flow state (U key).
+        self._update_status: Optional[str] = None          # shown centre-screen in overlay
+        self._update_awaiting_confirm: bool = False         # Y/N intercept active
+        self._update_confirmed: bool = False                # result set by main thread
+        self._update_confirm_event: Optional[threading.Event] = None
+        self._update_lock: threading.Lock = threading.Lock()
 
         pygame.init()
         info = pygame.display.Info()
@@ -701,6 +786,208 @@ class SDOFrame:
         self._verify_status = f"Verifying… 0/{sample_n} files"
         threading.Thread(target=_run, daemon=True, name="verify").start()
 
+    # ── Dataset update (U key) ────────────────────────────────────────────────
+
+    def _start_update(self) -> None:
+        """Handle U key: validate preconditions then launch the update bg thread."""
+        if not self._update_lock.acquire(blocking=False):
+            self._update_status = "Update already in progress"
+            return
+
+        update_url: str = (self._manifest or {}).get("update_url") or ""
+        if not update_url:
+            self._update_status = "No update source configured"
+            self._update_lock.release()
+            return
+
+        def _bg() -> None:
+            try:
+                self._update_flow(update_url)
+            finally:
+                self._update_lock.release()
+
+        threading.Thread(target=_bg, daemon=True, name="update").start()
+
+    def _update_flow(self, update_url: str) -> None:
+        """Execute the full staged atomic update sequence (steps 4–14)."""
+        sdo_home    = Path.home() / ".sdo_frame"
+        staging_dir = sdo_home / "update-staging"
+
+        try:
+            # ── Step 4: connectivity check ────────────────────────────────────
+            self._update_status = "Checking for updates…"
+            if not _check_update_url(update_url):
+                self._update_status = "No network connection"
+                time.sleep(5)
+                self._update_status = None
+                return
+
+            # ── Step 5: fetch remote manifest ─────────────────────────────────
+            remote = _fetch_remote_manifest(update_url)
+            if remote is None:
+                self._update_status = "Update check failed: could not fetch manifest"
+                time.sleep(5)
+                self._update_status = None
+                return
+
+            # ── Step 6: version comparison ────────────────────────────────────
+            remote_ver  = remote.get("dataset_version", "")
+            current_ver = (self._manifest or {}).get("dataset_version", "")
+            if _version_tuple(current_ver) >= _version_tuple(remote_ver):
+                self._update_status = f"Dataset is up to date ({current_ver})"
+                time.sleep(5)
+                self._update_status = None
+                return
+
+            # ── Step 7: Y/N confirmation prompt ───────────────────────────────
+            self._update_status = f"Update available ({remote_ver}). Download now? [Y/N]"
+            evt = threading.Event()
+            self._update_confirm_event = evt
+            self._update_confirmed     = False
+            self._update_awaiting_confirm = True
+            confirmed = evt.wait(timeout=60)
+            self._update_awaiting_confirm = False   # ensure cleared on timeout too
+            if not confirmed or not self._update_confirmed:
+                self._update_status = "Update cancelled"
+                time.sleep(3)
+                self._update_status = None
+                return
+
+            # ── Step 8: download archive ──────────────────────────────────────
+            dataset_id   = remote.get("dataset_id", "dataset")
+            base_url     = update_url.rsplit("/", 1)[0]
+            archive_url  = f"{base_url}/{dataset_id}.tar.gz"
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            archive_path = staging_dir / f"{dataset_id}.tar.gz"
+
+            def _progress(downloaded: int, total: int) -> None:
+                dl_mb    = downloaded // (1024 * 1024)
+                total_mb = total      // (1024 * 1024)
+                if total_mb > 0:
+                    self._update_status = f"Downloading… {dl_mb} MB / {total_mb} MB"
+                else:
+                    self._update_status = f"Downloading… {dl_mb} MB"
+
+            if not _stream_download(archive_url, archive_path, _progress):
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                self._update_status = "Download failed — update cancelled"
+                time.sleep(5)
+                self._update_status = None
+                return
+
+            # ── Step 9: archive hash verification ─────────────────────────────
+            expected_sha = remote.get("archive_sha256")
+            if expected_sha:
+                self._update_status = "Verifying download…"
+                if _sha256_path(archive_path) != expected_sha:
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                    self._update_status = "Download corrupted — update cancelled"
+                    time.sleep(5)
+                    self._update_status = None
+                    return
+            else:
+                print(
+                    "[update] WARNING: archive_sha256 is null in remote manifest "
+                    "— skipping hash verification",
+                    file=sys.stderr,
+                )
+
+            # ── Step 10: unpack archive ───────────────────────────────────────
+            self._update_status = "Unpacking…"
+            try:
+                with tarfile.open(archive_path, "r:gz") as tar:
+                    safe = [m for m in tar.getmembers()
+                            if not m.name.startswith("/") and ".." not in m.name]
+                    tar.extractall(staging_dir, members=safe)
+            except Exception as exc:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                self._update_status = f"Unpack failed: {exc} — update cancelled"
+                time.sleep(5)
+                self._update_status = None
+                return
+
+            # Archive paths are rooted at dataset_id; rename root to "dataset"
+            staged_dataset = staging_dir / "dataset"
+            extracted_root = staging_dir / dataset_id
+            if not extracted_root.is_dir():
+                dirs = [e for e in staging_dir.iterdir() if e.is_dir()]
+                extracted_root = dirs[0] if dirs else None
+            if extracted_root is None:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                self._update_status = "Unpack failed: dataset root missing — update cancelled"
+                time.sleep(5)
+                self._update_status = None
+                return
+            extracted_root.rename(staged_dataset)
+
+            # ── Step 11: validate staged dataset ─────────────────────────────
+            self._update_status = "Validating update…"
+            valid, reason, staged_manifest = _validate_manifest_dir(staged_dataset)
+            if not valid:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                self._update_status = f"Update validation failed: {reason} — update cancelled"
+                time.sleep(5)
+                self._update_status = None
+                return
+
+            # ── Step 12: atomic swap ──────────────────────────────────────────
+            self._update_status = "Installing update…"
+            dataset_dir = sdo_home / "dataset"
+            backup_dir  = sdo_home / "dataset-backup"
+            try:
+                if backup_dir.exists():
+                    shutil.rmtree(backup_dir)
+                if dataset_dir.exists():
+                    dataset_dir.rename(backup_dir)
+                staged_dataset.rename(dataset_dir)
+                shutil.rmtree(staging_dir, ignore_errors=True)
+            except Exception as exc:
+                self._update_status = f"Install failed: {exc} — update cancelled"
+                time.sleep(5)
+                self._update_status = None
+                return
+
+            # ── Step 13: post-swap validation ─────────────────────────────────
+            valid2, reason2, new_manifest = _validate_manifest_dir(dataset_dir)
+            if not valid2:
+                # Attempt auto-rollback: move bad dataset aside, restore backup
+                try:
+                    rollback_stage = sdo_home / "update-staging"
+                    rollback_stage.mkdir(parents=True, exist_ok=True)
+                    if dataset_dir.exists():
+                        dataset_dir.rename(rollback_stage / "dataset")
+                    if backup_dir.exists():
+                        backup_dir.rename(dataset_dir)
+                    self._update_status = (
+                        f"Update failed: {reason2}. Rolled back to previous dataset."
+                    )
+                except Exception:
+                    self._dataset_dir    = None
+                    self._dataset_status = "validation_failed"
+                    self._update_status  = (
+                        f"Update failed: {reason2}. "
+                        "No backup available — running cache-only."
+                    )
+                time.sleep(8)
+                self._update_status = None
+                return
+
+            # ── Success ───────────────────────────────────────────────────────
+            new_ver = new_manifest.get("dataset_version", "?")  # type: ignore[union-attr]
+            self._dataset_dir    = dataset_dir
+            self._manifest       = new_manifest
+            self._dataset_status = "ok"
+            self._reload_requested = True
+            self._update_status  = f"Dataset updated to {new_ver}"
+            time.sleep(5)
+            self._update_status = None
+
+        finally:
+            # ── Step 14: clean up staging dir on any remaining error path ─────
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir, ignore_errors=True)
+            self._update_awaiting_confirm = False
+
     # ── Loading screen ────────────────────────────────────────────────────────
 
     def _draw_loading_screen(self):
@@ -774,7 +1061,7 @@ class SDOFrame:
 
         # Top-left: key hints
         hints = render(self._font_hint,
-                       "L=live  W=wavelength  C=cycle  F=fullscreen  ←→=step  +/-=speed  D=download  E=editor  V=verify  Q=quit",
+                       "L=live  W=wavelength  C=cycle  F=fullscreen  ←→=step  +/-=speed  D=download  E=editor  V=verify  U=update  Q=quit",
                        (50, 50, 50))
         self._screen.blit(hints, (14, 10))
 
@@ -825,6 +1112,19 @@ class SDOFrame:
                 verify_surf,
                 (sw // 2 - verify_surf.get_width() // 2, sh - verify_surf.get_height() - 12),
             )
+
+        # Centre-screen: update status (U key flow — prompts, progress, results)
+        if self._update_status:
+            update_surf = render(self._font_status, self._update_status, TEXT_BRT)
+            pad_x, pad_y = 20, 10
+            box_w = update_surf.get_width()  + pad_x * 2
+            box_h = update_surf.get_height() + pad_y * 2
+            box_x = sw // 2 - box_w // 2
+            box_y = sh // 2 - box_h // 2
+            bg = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
+            bg.fill((0, 0, 0, 190))
+            self._screen.blit(bg, (box_x, box_y))
+            self._screen.blit(update_surf, (box_x + pad_x, box_y + pad_y))
 
     # ── Editor mode ───────────────────────────────────────────────────────────
 
@@ -1008,6 +1308,18 @@ class SDOFrame:
                     self._editor_click(*event.pos)
                     self._editor_surf = None
 
+                # ── Y/N confirmation intercept (update flow) ──────────────────
+                elif (not self._editing
+                      and self._update_awaiting_confirm
+                      and event.type == pygame.KEYDOWN):
+                    if event.key == pygame.K_y:
+                        self._update_confirmed = True
+                    else:
+                        self._update_confirmed = False
+                    self._update_awaiting_confirm = False
+                    if self._update_confirm_event is not None:
+                        self._update_confirm_event.set()
+
                 # ── Normal events ─────────────────────────────────────────────
                 elif not self._editing and event.type == pygame.KEYDOWN:
                     if event.key in (pygame.K_ESCAPE, pygame.K_q):
@@ -1074,6 +1386,9 @@ class SDOFrame:
 
                     elif event.key == pygame.K_v:
                         self._start_verify()
+
+                    elif event.key == pygame.K_u:
+                        self._start_update()
 
                 elif not self._editing and event.type == pygame.VIDEORESIZE and not self._fullscreen:
                     self._screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)

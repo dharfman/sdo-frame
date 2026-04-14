@@ -89,6 +89,14 @@ def parse_args() -> argparse.Namespace:
         help="Remote manifest URL embedded in manifest.json. Defaults to null.",
     )
     p.add_argument(
+        "--archive-sha256",
+        default=None,
+        metavar="TEXT",
+        help="SHA-256 hex digest of the .tar.gz archive for this dataset. "
+             "Stored as archive_sha256 in manifest.json; used by the app to "
+             "verify downloaded archives before unpacking. Defaults to null.",
+    )
+    p.add_argument(
         "--force",
         action="store_true",
         default=False,
@@ -223,6 +231,7 @@ def build_manifest_text(
     wavelengths: list[str],
     checksums_sha256: str,
     update_url: Optional[str],
+    archive_sha256: Optional[str],
     generated_at: str,
 ) -> str:
     """
@@ -238,6 +247,7 @@ def build_manifest_text(
     manifest["wavelengths"]      = wavelengths
     manifest["checksums_sha256"] = checksums_sha256
     manifest["update_url"]       = update_url
+    manifest["archive_sha256"]   = archive_sha256
     manifest["generated_at"]     = generated_at
 
     text = json.dumps(manifest, indent=2)
@@ -362,6 +372,7 @@ def main() -> None:
         wavelengths=present_wavelengths,
         checksums_sha256=checksums_sha256,
         update_url=args.update_url,
+        archive_sha256=args.archive_sha256,
         generated_at=generated_at,
     )
 
