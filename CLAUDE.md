@@ -95,7 +95,7 @@ complete. Pi performance groundwork in progress.
 - [ ] Bundle a monospace .ttf in assets/fonts/ for pixel-perfect font rendering on Pi — see TODO comment in `SDOFrame.__init__()`
 
 ### Performance
-- [ ] Preload all wavelengths eagerly in the background (currently only the active wavelength is preloaded; switching wavelength starts a fresh preload from zero, which causes a brief cold-load stutter on slow storage)
+- [x] Preload all wavelengths eagerly at boot — `_run_boot_preload()` runs on the main thread before the event loop, iterates all 5 wavelengths via `_merge_playlist()`, loads every frame into `_surface_cache`, and shows a logo + progress bar (boot screen approach). `_start_preload()` / `_preload_surfaces()` are unchanged and still handle post-boot cache warming per active wavelength.
 - [ ] Surface cache is keyed by Path and sized to the current screen resolution.  A future "pre-scale on download" optimisation could remove the screen-size dependency and let a single set of Surfaces survive window resizes without invalidation.
 
 ## Completed

@@ -544,6 +544,9 @@ class SDOFrame:
         self._font_status = _font(13)
         self._font_hint   = _font(12)
 
+        # Boot preload: warm all wavelength surfaces before the event loop.
+        self._run_boot_preload()
+
     @property
     def _wl(self) -> str:
         return WAVELENGTHS[self._wl_idx % len(WAVELENGTHS)]
@@ -987,6 +990,91 @@ class SDOFrame:
             if staging_dir.exists():
                 shutil.rmtree(staging_dir, ignore_errors=True)
             self._update_awaiting_confirm = False
+
+    # ── Boot preload screen ───────────────────────────────────────────────────
+
+    def _draw_boot_screen(self, logo_surf: Optional[pygame.Surface],
+                          steps_done: int, steps_total: int) -> None:
+        """Render the boot-preload screen: logo (or title), status, progress bar."""
+        sw = self._screen.get_width()
+        sh = self._screen.get_height()
+        self._screen.fill((0, 0, 0))
+
+        # Logo centred on screen, or plain title text as fallback
+        if logo_surf:
+            lx = sw // 2 - logo_surf.get_width()  // 2
+            ly = sh // 2 - logo_surf.get_height() // 2 - 50
+            self._screen.blit(logo_surf, (lx, ly))
+            content_bottom = ly + logo_surf.get_height()
+        else:
+            title = render(self._font_title, "SDO Solar Frame", (55, 55, 55))
+            lx = sw // 2 - title.get_width()  // 2
+            ly = sh // 2 - title.get_height() // 2 - 50
+            self._screen.blit(title, (lx, ly))
+            content_bottom = ly + title.get_height()
+
+        # Status text
+        status = render(self._font_status, "Loading wavelengths...", TEXT_DIM)
+        sy = content_bottom + 24
+        self._screen.blit(status, (sw // 2 - status.get_width() // 2, sy))
+
+        # Progress bar (one step per wavelength)
+        bar_w    = min(400, sw - 120)
+        bar_h    = 18
+        bar_rect = pygame.Rect(sw // 2 - bar_w // 2,
+                               sy + status.get_height() + 14,
+                               bar_w, bar_h)
+        fraction = steps_done / steps_total if steps_total > 0 else 0.0
+        draw_progress_bar(self._screen, bar_rect, fraction,
+                          done=(steps_done == steps_total))
+
+    def _run_boot_preload(self) -> None:
+        """Warm all wavelength surfaces on the main thread before the event loop.
+
+        Blocks intentionally — this is the boot phase.  Shows a logo + progress
+        bar so the window is never a black square during startup.  Calls
+        pygame.event.pump() on every surface load to keep the OS happy, and
+        exits early if the user closes the window.
+        """
+        sw = self._screen.get_width()
+        sh = self._screen.get_height()
+
+        # Try to load the logo asset; fall back silently if absent or corrupt.
+        logo_surf: Optional[pygame.Surface] = None
+        logo_path = Path(__file__).parent / "assets" / "images" / "sdo_logo.png"
+        if logo_path.exists():
+            try:
+                logo_img = Image.open(logo_path)
+                logo_img.thumbnail(
+                    (min(320, sw // 2), min(200, sh // 3)), Image.LANCZOS
+                )
+                logo_surf = pil_to_surface(logo_img)
+            except Exception:
+                pass
+
+        n_wl = len(WAVELENGTHS)
+
+        # Show the initial empty bar immediately so the window isn't blank.
+        self._draw_boot_screen(logo_surf, 0, n_wl)
+        pygame.display.flip()
+
+        for step, wl in enumerate(WAVELENGTHS):
+            playlist = self._merge_playlist(wl)
+            for path in playlist:
+                if not self._running:
+                    return
+                pygame.event.pump()
+                if pygame.event.get(pygame.QUIT):
+                    self._running = False
+                    return
+                if path not in self._surface_cache:
+                    surf = self._load_surface(path)
+                    if surf is not None:
+                        self._surface_cache[path] = surf
+
+            # Advance the progress bar after each wavelength completes.
+            self._draw_boot_screen(logo_surf, step + 1, n_wl)
+            pygame.display.flip()
 
     # ── Loading screen ────────────────────────────────────────────────────────
 
