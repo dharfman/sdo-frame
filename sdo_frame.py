@@ -75,6 +75,10 @@ TEXT_DIM  = (80,  80,  80)
 TEXT_MID  = (160, 160, 160)
 TEXT_BRT  = (220, 220, 220)
 
+# Overlay layout
+OVERLAY_MARGIN_X = 14
+OVERLAY_TOP_Y    = 10
+
 
 # ── Connectivity ──────────────────────────────────────────────────────────────
 
@@ -1163,13 +1167,18 @@ class SDOFrame:
         sw = self._screen.get_width()
         sh = self._screen.get_height()
 
-        # Top-left: key hints
-        hints = render(self._font_hint,
-                       "L=live  W=wavelength  C=cycle  F=fullscreen  ←→=step  +/-=speed  D=download  E=editor  V=verify  U=update  Q=quit",
-                       (50, 50, 50))
-        self._screen.blit(hints, (14, 10))
+        # Top-left: key hints (two rows to avoid crowding the top-right info block)
+        hints1 = render(self._font_hint,
+                        "L=live  W=wavelength  C=cycle  F=fullscreen  ←→=step  +/-=speed",
+                        (50, 50, 50))
+        hints2 = render(self._font_hint,
+                        "D=download  E=editor  V=verify  U=update  Q=quit",
+                        (50, 50, 50))
+        hint_row_height = hints1.get_height()
+        self._screen.blit(hints1, (OVERLAY_MARGIN_X, OVERLAY_TOP_Y))
+        self._screen.blit(hints2, (OVERLAY_MARGIN_X, OVERLAY_TOP_Y + hint_row_height + 4))
 
-        # Top-centre: mode badge
+        # Top-centre: mode badge — y=14 centres it within the two hint rows
         if self._live:
             mode_text  = "● LIVE"
             mode_color = (180, 60, 60)
@@ -1180,9 +1189,9 @@ class SDOFrame:
             mode_text  = f"● ARCHIVE  {idx}/{n}  ·  {self._tl_ms}ms/frame{cycle_tag}"
             mode_color = (50, 100, 160)
         mode_surf = render(self._font_status, mode_text, mode_color)
-        self._screen.blit(mode_surf, (sw // 2 - mode_surf.get_width() // 2, 10))
+        self._screen.blit(mode_surf, (sw // 2 - mode_surf.get_width() // 2, 14))
 
-        # Top-right: image info
+        # Top-right: image info — y=14 to match mode badge
         if path:
             wl    = path.parent.name
             label = WAVELENGTH_LABELS.get(wl, wl)
@@ -1191,12 +1200,12 @@ class SDOFrame:
             except ValueError:
                 ts = ""
             info_surf = render(self._font_info, f"NASA / SDO  ·  {label}  ·  {ts}", TEXT_BRT)
-            self._screen.blit(info_surf, (sw - info_surf.get_width() - 14, 10))
+            self._screen.blit(info_surf, (sw - info_surf.get_width() - OVERLAY_MARGIN_X, 14))
 
         # Bottom-left: status + optional dataset badge
         _, _, label = self._get_progress()
         status_surf = render(self._font_status, label, TEXT_DIM)
-        self._screen.blit(status_surf, (14, sh - status_surf.get_height() - 12))
+        self._screen.blit(status_surf, (OVERLAY_MARGIN_X, sh - status_surf.get_height() - 12))
 
         if self._dataset_status != "ok":
             _badge_text = {
@@ -1206,7 +1215,7 @@ class SDOFrame:
             badge_surf = render(self._font_status, _badge_text, TEXT_DIM)
             self._screen.blit(
                 badge_surf,
-                (14, sh - status_surf.get_height() - badge_surf.get_height() - 16),
+                (OVERLAY_MARGIN_X, sh - status_surf.get_height() - badge_surf.get_height() - 16),
             )
 
         # Bottom-centre: verify status (during and after V key check)

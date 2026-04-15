@@ -123,6 +123,7 @@ complete. Pi performance groundwork in progress.
 - [x] Cross-platform font fallback chain — no longer depends on macOS "Menlo" font
 - [x] HMIc casing bug fixed — `sdo_frame.py` and `tools/download_dataset.py` had `"HMIIC"` (wrong); corrected to `"HMIc"` to match NASA naming and all other tools. `SDOFrame.__init__()` auto-migrates `~/.sdo_frame/cache/HMIIC/` → `HMIc/` on startup if the old directory exists.
 - [x] Surface pre-load at wavelength load time (PI-PERF).  Implemented as async background thread (`_preload_surfaces` / `_start_preload`).  Chosen over synchronous preload because a full wavelength is ~124 frames × ~50 ms/frame decode = several seconds; blocking the UI for that would be unacceptable.  A generation counter (`_preload_gen`) cancels in-flight preloads when the wavelength switches or the window is resized (since surfaces are scaled to screen dimensions).  Render loop and editor both check `_surface_cache` first and fall back to `_load_surface()` for frames not yet cached.
+- [x] Overlay key hints split into two rows — single 1,260px string replaced with two ~600px rows (`L=live…+/-=speed` / `D=download…Q=quit`); mode badge and top-right info nudged to y=14 to vertically centre between rows. `OVERLAY_MARGIN_X` and `OVERLAY_TOP_Y` constants extracted.
 
 ## Product vision (not yet built)
 - Devices ship pre-loaded with cleaned, curated SDO dataset
