@@ -699,10 +699,28 @@ class SDOFrame:
 
         return sorted(seen.values(), key=lambda p: p.stem)
 
+    def _wavelength_has_frames(self, wl: str) -> bool:
+        """Return True if wl has at least one playable frame across all sources."""
+        return bool(self._merge_playlist(wl))
+
     def _switch_wavelength(self):
         # Preserve relative position across wavelengths
         fraction = (self._frame_idx / max(len(self._playlist) - 1, 1)) if self._playlist else 0.0
-        self._wl_idx = (self._wl_idx + 1) % len(WAVELENGTHS)
+        start_idx = self._wl_idx
+        for _ in range(len(WAVELENGTHS)):
+            self._wl_idx = (self._wl_idx + 1) % len(WAVELENGTHS)
+            if self._wavelength_has_frames(self._wl):
+                break
+        else:
+            # All wavelengths have no data — restore index and show a brief message
+            self._wl_idx = start_idx
+            self._verify_status = "No data available"
+            def _clear() -> None:
+                time.sleep(3)
+                if self._verify_status == "No data available":
+                    self._verify_status = None
+            threading.Thread(target=_clear, daemon=True).start()
+            return
         self._reload_playlist()
         self._frame_idx = int(fraction * max(len(self._playlist) - 1, 0))
 

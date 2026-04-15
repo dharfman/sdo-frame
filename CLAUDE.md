@@ -127,6 +127,7 @@ complete. Pi performance groundwork in progress.
 - [x] `DEFAULT_FRAME_DELAY_MS = 51` — named constant for startup frame delay, in the overlay-layout constants block; `self._tl_ms` initialised to this value. `+`/`-` keys adjust from current value at runtime.
 - [x] `CYCLE_SECONDS_PER_WL = 3` — cycle mode (C key) switches wavelength every N seconds of elapsed playback time, not at playlist wrap. `self._cycle_elapsed_ms` accumulates real wall-clock `dt` each tick (outside the `self._playlist` guard), so the timer advances even when the current wavelength has an empty playlist (e.g. HMIc with no cached data). Resets on switch and when cycle is toggled off. `_switch_wavelength()` position-preservation logic unchanged.
 - [x] Cycle mode stall on empty playlists fixed — cycle elapsed timer was inside the `self._playlist` frame-advance guard; moved outside so it runs every tick via `dt`. HMIc (no cached data) was the wavelength causing the hard stall; cycle now skips through it after `CYCLE_SECONDS_PER_WL` seconds.
+- [x] Skip empty wavelengths in W key and cycle mode — `_switch_wavelength()` now loops forward (up to `len(WAVELENGTHS)` iterations) via `_wavelength_has_frames(wl)` until it finds a wavelength with data. If all wavelengths are empty, it restores the original index and flashes "No data available" for 3s via `_verify_status`. W key uses `_switch_wavelength()` so gets this behaviour for free.
 
 ## Product vision (not yet built)
 - Devices ship pre-loaded with cleaned, curated SDO dataset
