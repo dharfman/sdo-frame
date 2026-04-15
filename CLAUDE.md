@@ -97,6 +97,7 @@ complete. Pi performance groundwork in progress.
 ### Performance
 - [x] Preload all wavelengths eagerly at boot — `_run_boot_preload()` runs on the main thread before the event loop, iterates all 5 wavelengths via `_merge_playlist()`, loads every frame into `_surface_cache`, and shows a logo + progress bar (boot screen approach). `_start_preload()` / `_preload_surfaces()` are unchanged and still handle post-boot cache warming per active wavelength.
 - [ ] Surface cache is keyed by Path and sized to the current screen resolution.  A future "pre-scale on download" optimisation could remove the screen-size dependency and let a single set of Surfaces survive window resizes without invalidation.
+  - **Known limitation:** `_start_preload()` clears `_surface_cache` on wavelength switch and window resize. On Mac dev, a window resize will wipe the boot-warmed cache, causing cold-load stutter on inactive wavelengths until they are visited. Not a production concern — Pi runs at fixed resolution.
 
 ## Completed
 
