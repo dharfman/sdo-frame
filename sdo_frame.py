@@ -1549,11 +1549,17 @@ class SDOFrame:
                         current_path = path
                 if not self._live:
                     self._frame_idx = (self._frame_idx + 1) % len(self._playlist)
-                    if self._cycle_wl:
-                        self._cycle_elapsed_ms += self._tl_ms
-                        if self._cycle_elapsed_ms >= CYCLE_SECONDS_PER_WL * 1000:
-                            self._switch_wavelength()
-                            self._cycle_elapsed_ms = 0
+
+            # ── Cycle wavelength ──────────────────────────────────────────────
+            # Accumulate real elapsed time every tick so the timer advances even
+            # when the current wavelength has an empty playlist (e.g. HMIc with
+            # no cached data).  Using dt (wall-clock ms) rather than _tl_ms keeps
+            # the dwell time accurate regardless of frame rate or playlist length.
+            if self._cycle_wl and not self._live:
+                self._cycle_elapsed_ms += dt
+                if self._cycle_elapsed_ms >= CYCLE_SECONDS_PER_WL * 1000:
+                    self._switch_wavelength()
+                    self._cycle_elapsed_ms = 0
 
             # ── Draw ──────────────────────────────────────────────────────────
             sw = self._screen.get_width()
