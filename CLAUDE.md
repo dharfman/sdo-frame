@@ -29,7 +29,10 @@ requirements.txt     # dependencies
 - ~120 images/day per wavelength, ~53MB/day total across all wavelengths
 
 ## Key CLI flags
---cached, --clean, --gaps, --clear-cache, --wavelength
+--live, --cached (kept for backwards compat, now the default), --clean, --gaps, --clear-cache, --wavelength
+
+**Default mode is offline** — the app plays from local dataset/cache on startup with no network calls.
+Pass `--live` to restore background download-on-startup behaviour.
 
 ## Key keyboard controls
 F (fullscreen), W (wavelength), C (cycle), L (live), E (editor), D (download), V (integrity spot-check), U (dataset update), Q (quit), +/- (speed)

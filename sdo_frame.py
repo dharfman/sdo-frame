@@ -8,8 +8,9 @@ By default it plays a rolling archive. All images are cached locally so the
 viewer works without internet.
 
 Usage:
-  python sdo_frame.py            # auto-download new images on startup
-  python sdo_frame.py --cached   # use cached images only, skip downloading
+  python sdo_frame.py          # offline mode — plays from local dataset/cache (default)
+  python sdo_frame.py --live   # enable background downloads on startup
+  python sdo_frame.py --cached # (kept for backwards compatibility, same as default)
 
 Controls:
   Esc / Q   Quit
@@ -472,7 +473,7 @@ def _sha256_path(path: Path) -> str:
 # ── Application ───────────────────────────────────────────────────────────────
 
 class SDOFrame:
-    def __init__(self, cached_only: bool = False):
+    def __init__(self, cached_only: bool = True):
         self.cache        = ArchiveCache()
         self._wl_idx      = WAVELENGTHS.index(DEFAULT_WL)
         self._live        = False
@@ -1354,6 +1355,8 @@ class SDOFrame:
     # ── Main loop ─────────────────────────────────────────────────────────────
 
     def run(self):
+        if self._cached_only:
+            print("Dataset mode: offline. Pass --live to enable background downloads.")
         # Seed playlist from cache immediately (may be empty on first run)
         self._reload_playlist()
 
@@ -1558,8 +1561,12 @@ class SDOFrame:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="SDO Solar Frame")
     parser.add_argument(
+        "--live", action="store_true",
+        help="Enable background downloads on startup (default is offline/dataset mode)"
+    )
+    parser.add_argument(
         "--cached", action="store_true",
-        help="Use cached images only — skip downloading on startup"
+        help="Use cached images only — kept for backwards compatibility, now the default"
     )
     parser.add_argument(
         "--clean", action="store_true",
@@ -1643,4 +1650,4 @@ if __name__ == "__main__":
         print(f"\nDone. {total_deleted} files removed.")
         sys.exit(0)
 
-    SDOFrame(cached_only=args.cached).run()
+    SDOFrame(cached_only=not args.live).run()
