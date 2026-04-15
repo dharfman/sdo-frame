@@ -79,6 +79,7 @@ TEXT_BRT  = (220, 220, 220)
 OVERLAY_MARGIN_X    = 14
 OVERLAY_TOP_Y       = 10
 DEFAULT_FRAME_DELAY_MS = 51  # ms per frame on startup (+/- adjusts at runtime)
+CYCLE_SECONDS_PER_WL   = 3   # seconds to show each wavelength in cycle mode
 
 
 # ── Connectivity ──────────────────────────────────────────────────────────────
@@ -488,7 +489,8 @@ class SDOFrame:
         self._running     = True
         self._fullscreen  = False
         self._cached_only = cached_only   # skip downloading when True
-        self._cycle_wl    = False          # auto-cycle wavelengths on loop wrap
+        self._cycle_wl         = False  # auto-cycle wavelengths on elapsed time
+        self._cycle_elapsed_ms = 0      # ms accumulated in current wavelength
 
         # Download state (written by bg thread, read by main thread)
         self._dl_lock    = threading.Lock()
@@ -1468,6 +1470,8 @@ class SDOFrame:
 
                     elif event.key == pygame.K_c:
                         self._cycle_wl = not self._cycle_wl
+                        if not self._cycle_wl:
+                            self._cycle_elapsed_ms = 0
 
                     elif event.key in (pygame.K_RIGHT, pygame.K_SPACE):
                         if not self._live and self._playlist and self._dl_ready:
@@ -1544,11 +1548,12 @@ class SDOFrame:
                         current_surf = surf
                         current_path = path
                 if not self._live:
-                    next_idx = (self._frame_idx + 1) % len(self._playlist)
-                    if self._cycle_wl and next_idx == 0:
-                        self._switch_wavelength()
-                    else:
-                        self._frame_idx = next_idx
+                    self._frame_idx = (self._frame_idx + 1) % len(self._playlist)
+                    if self._cycle_wl:
+                        self._cycle_elapsed_ms += self._tl_ms
+                        if self._cycle_elapsed_ms >= CYCLE_SECONDS_PER_WL * 1000:
+                            self._switch_wavelength()
+                            self._cycle_elapsed_ms = 0
 
             # ── Draw ──────────────────────────────────────────────────────────
             sw = self._screen.get_width()
