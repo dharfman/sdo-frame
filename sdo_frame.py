@@ -76,8 +76,9 @@ TEXT_MID  = (160, 160, 160)
 TEXT_BRT  = (220, 220, 220)
 
 # Overlay layout
-OVERLAY_MARGIN_X = 14
-OVERLAY_TOP_Y    = 10
+OVERLAY_MARGIN_X    = 14
+OVERLAY_TOP_Y       = 10
+DEFAULT_FRAME_DELAY_MS = 51  # ms per frame on startup (+/- adjusts at runtime)
 
 
 # ── Connectivity ──────────────────────────────────────────────────────────────
@@ -483,7 +484,7 @@ class SDOFrame:
         self._live        = False
         self._playlist: list[Path] = []
         self._frame_idx   = 0
-        self._tl_ms       = TIMELAPSE_MS
+        self._tl_ms       = DEFAULT_FRAME_DELAY_MS
         self._running     = True
         self._fullscreen  = False
         self._cached_only = cached_only   # skip downloading when True
