@@ -525,12 +525,15 @@ class SDOFrame:
         pygame.display.set_caption("SDO Solar Frame  [F = fullscreen]")
         self._clock = pygame.time.Clock()
 
-        # Font fallback chain: bundled asset → cross-platform monospace → pygame default.
-        # TODO: place a bundled .ttf in assets/fonts/ and load it here with
-        #       pygame.font.Font("assets/fonts/YourFont.ttf", size) for pixel-perfect
-        #       consistency across macOS and Raspberry Pi.
+        # Font fallback chain: bundled .ttf → cross-platform system monospace → pygame default.
+        _BUNDLED_FONT = Path(__file__).parent / "assets" / "fonts" / "IBMPlexMono-Regular.ttf"
         _FONT_FAMILIES = ["dejavusansmono", "couriernew", "courier", "freemono", "monospace", ""]
         def _font(size: int, bold: bool = False) -> pygame.font.Font:
+            if _BUNDLED_FONT.is_file():
+                try:
+                    return pygame.font.Font(str(_BUNDLED_FONT), size)
+                except Exception:
+                    pass  # fall through to system fonts
             for family in _FONT_FAMILIES:
                 if family == "":
                     return pygame.font.Font(None, size + 4)  # pygame built-in (slightly larger to compensate)

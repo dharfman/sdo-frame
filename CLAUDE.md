@@ -92,7 +92,7 @@ complete. Pi performance groundwork in progress.
 ### Hardware / Pi
 - [ ] Raspberry Pi hardware targeting and constraints
 - [ ] Pre-scale images to display resolution on download — see PI-PERF comments in sdo_frame.py `_load_surface()`.  Would let the thumbnail() call become a no-op and shrink cache files on disk.
-- [ ] Bundle a monospace .ttf in assets/fonts/ for pixel-perfect font rendering on Pi — see TODO comment in `SDOFrame.__init__()`
+- [x] Bundle a monospace .ttf in assets/fonts/ for pixel-perfect font rendering on Pi — IBMPlexMono-Regular.ttf bundled; loaded via `pygame.font.Font` with system-font fallback chain
 
 ### Performance
 - [x] Preload all wavelengths eagerly at boot — `_run_boot_preload()` runs on the main thread before the event loop, iterates all 5 wavelengths via `_merge_playlist()`, loads every frame into `_surface_cache`, and shows a logo + progress bar (boot screen approach). `_start_preload()` / `_preload_surfaces()` are unchanged and still handle post-boot cache warming per active wavelength.
