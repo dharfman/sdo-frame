@@ -118,6 +118,7 @@ complete. Pi performance groundwork in progress.
 - [x] Dataset status badge in overlay — `[no dataset]` or `[dataset error]` shown bottom-left when `_dataset_status != "ok"`.
 - [x] Investigate wavelength frame count discrepancy and cadence differences — Not a bug — AIA instruments (0171, 0193, 0211, 0304) publish at ~10min cadence (~130 frames/day, capped by MAX_CACHE). HMI Continuum (HMIc) is a separate instrument at 15min cadence (~87-96 frames/day). Frame counts are expected to differ. MAX_CACHE=130 is correct for AIA; HMIc will naturally produce fewer frames.
 - [x] Cross-platform font fallback chain — no longer depends on macOS "Menlo" font
+- [x] HMIc casing bug fixed — `sdo_frame.py` and `tools/download_dataset.py` had `"HMIIC"` (wrong); corrected to `"HMIc"` to match NASA naming and all other tools. `SDOFrame.__init__()` auto-migrates `~/.sdo_frame/cache/HMIIC/` → `HMIc/` on startup if the old directory exists.
 - [x] Surface pre-load at wavelength load time (PI-PERF).  Implemented as async background thread (`_preload_surfaces` / `_start_preload`).  Chosen over synchronous preload because a full wavelength is ~124 frames × ~50 ms/frame decode = several seconds; blocking the UI for that would be unacceptable.  A generation counter (`_preload_gen`) cancels in-flight preloads when the wavelength switches or the window is resized (since surfaces are scaled to screen dimensions).  Render loop and editor both check `_surface_cache` first and fall back to `_load_surface()` for frames not yet cached.
 
 ## Product vision (not yet built)

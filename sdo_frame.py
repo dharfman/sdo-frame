@@ -44,13 +44,13 @@ from PIL import Image
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-WAVELENGTHS = ["0171", "0304", "0193", "0211", "HMIIC"]
+WAVELENGTHS = ["0171", "0304", "0193", "0211", "HMIc"]
 WAVELENGTH_LABELS = {
     "0171":  "171 Å — Quiet Corona",
     "0193":  "193 Å — Corona & Hot Flares",
     "0211":  "211 Å — Active Regions",
     "0304":  "304 Å — Chromosphere",
-    "HMIIC": "HMI Continuum — White Light",
+    "HMIc":  "HMI Continuum — White Light",
 }
 DEFAULT_WL     = "0171"
 RESOLUTION     = "1024"
@@ -546,6 +546,18 @@ class SDOFrame:
         self._font_info   = _font(15, bold=True)
         self._font_status = _font(13)
         self._font_hint   = _font(12)
+
+        # One-time cache directory migration: rename HMIIC/ → HMIc/ if needed.
+        _old_cache = CACHE_DIR / "HMIIC"
+        _new_cache = CACHE_DIR / "HMIc"
+        if _old_cache.exists() and not _new_cache.exists():
+            try:
+                _old_cache.rename(_new_cache)
+                print(f"[migration] renamed cache dir: {_old_cache} → {_new_cache}")
+            except OSError as e:
+                print(f"[migration] WARNING: could not rename {_old_cache} → {_new_cache}: {e}")
+        elif _old_cache.exists() and _new_cache.exists():
+            print(f"[migration] WARNING: both {_old_cache} and {_new_cache} exist — leaving both untouched")
 
         # Boot preload: warm all wavelength surfaces before the event loop.
         self._run_boot_preload()

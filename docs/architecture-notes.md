@@ -91,7 +91,7 @@ app starts
     ...
   0304/
     ...
-  HMIIC/
+  HMIc/
     ...
 ```
 
@@ -170,7 +170,7 @@ a full year of visual variety.
   "created_at": "2025-01-15T00:00:00Z",
   "description": "SDO Annual Curated Dataset 2024 — 52 weekly snapshots",
   "resolution_px": 1920,
-  "wavelengths": ["0171", "0193", "0211", "0304", "HMIIC"],
+  "wavelengths": ["0171", "0193", "0211", "0304", "HMIc"],
   "date_range": {
     "start": "2024-01-07",
     "end": "2024-12-29"
@@ -180,7 +180,7 @@ a full year of visual variety.
     "0193": 6396,
     "0211": 6344,
     "0304": 6188,
-    "HMIIC": 4368
+    "HMIc": 4368
   },
   "total_frames": 29848,
   "total_size_bytes": 1193920000,
@@ -204,7 +204,7 @@ verification:
     "0193": { ... },
     "0211": { ... },
     "0304": { ... },
-    "HMIIC": { ... }
+    "HMIc": { ... }
   }
 }
 ```
@@ -323,7 +323,7 @@ python tools/download_dataset.py \
   --start 2024-01-07 \
   --end   2024-12-29 \
   --days-of-week sun \       # only download Sundays (for weekly snapshot dataset)
-  --wavelengths 0171,0193,0211,0304,HMIIC \
+  --wavelengths 0171,0193,0211,0304,HMIc \
   --output-dir ./build/raw/ \
   --workers 8
 ```

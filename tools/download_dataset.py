@@ -49,7 +49,7 @@ import requests
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 
-WAVELENGTHS = ["0171", "0304", "0193", "0211", "HMIIC"]
+WAVELENGTHS = ["0171", "0304", "0193", "0211", "HMIc"]
 RESOLUTION  = "1024"
 SDO_BASE    = "https://sdo.gsfc.nasa.gov"
 BROWSE_URL  = SDO_BASE + "/assets/img/browse/{y}/{m}/{d}/"
