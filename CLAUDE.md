@@ -75,6 +75,7 @@ complete. Pi performance groundwork in progress.
 - **Pre-scale resolution:** ship at native 1024px for now; re-run prescale tooling once Pi display hardware is locked.
 - **Bundled dataset path:** `./dataset/` relative to script for prototype; `/opt/sdo_frame/dataset/` when packaging for distribution.
 - **Auto-update:** manual only via `U` key. No silent network calls. Optional status badge after user triggers a version check.
+- **GitHub:** https://github.com/dharfman/sdo-frame — `--update-url` for manifest generation should be `https://github.com/dharfman/sdo-frame/releases/latest/download/manifest.json`
 
 ## Data facts
 - AIA wavelengths (0171, 0193, 0211, 0304): ~10min cadence, ~130 frames/day
