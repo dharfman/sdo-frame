@@ -79,7 +79,7 @@ TEXT_BRT  = (220, 220, 220)
 OVERLAY_MARGIN_X    = 14
 OVERLAY_TOP_Y       = 10
 DEFAULT_FRAME_DELAY_MS = 51  # ms per frame on startup (+/- adjusts at runtime)
-CYCLE_SECONDS_PER_WL   = 3   # seconds to show each wavelength in cycle mode
+CYCLE_SECONDS_PER_WL   = 300  # seconds (5 min) per wavelength in cycle mode
 
 
 # ── Connectivity ──────────────────────────────────────────────────────────────
