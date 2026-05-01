@@ -6,3 +6,8 @@ __pycache__/
 .env
 *.log
 ~/.sdo_frame/
+
+*.tar.gz
+*.zip
+dataset/**/*.jpg
+dataset/**/*.png
